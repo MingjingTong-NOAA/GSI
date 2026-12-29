@@ -120,6 +120,9 @@ module radiance_mod
     character(len=20),pointer,dimension(:) :: cld_pred => NULL()                   ! CCH: cloud predictor type for each channel
     real(r_kind),pointer,dimension(:)      :: cld_diff_varbc_constraint => NULL()  ! CCH: VarBC cloud diff constraint
     integer(i_kind),pointer,dimension(:)   :: alpha => NULL()  ! MJT: linear or quadratic fit
+    real(r_kind),pointer,dimension(:) :: cclr_tr => NULL()
+    real(r_kind),pointer,dimension(:) :: ccld_tr => NULL()
+    integer(i_kind),pointer,dimension(:)   :: alpha_tr => NULL()
   end type rad_obs_type
 
   type(rad_obs_type),save,dimension(:),allocatable :: rad_type_info
@@ -551,13 +554,20 @@ contains
        allocate(rad_type_info(k)%cld_pred(rad_type_info(k)%nchannel))                  ! CCH: cloud predictor type
        allocate(rad_type_info(k)%alpha(rad_type_info(k)%nchannel)) ! MJT: alpha linear or quadratic fit
        allocate(rad_type_info(k)%cld_diff_varbc_constraint(rad_type_info(k)%nchannel)) ! CCH: VarBC cloud diff constraint
+       allocate(rad_type_info(k)%cclr_tr(rad_type_info(k)%nchannel))
+       allocate(rad_type_info(k)%ccld_tr(rad_type_info(k)%nchannel))
+       allocate(rad_type_info(k)%alpha_tr(rad_type_info(k)%nchannel)) ! MJT: alpha linear or quadratic fit
+
 
        rad_type_info(k)%cclr(:)=9999.9_r_kind
        rad_type_info(k)%ccld(:)=zero
        rad_type_info(k)%cldval1(:)=zero
        rad_type_info(k)%cld_pred(:)='clw'                          ! CCH: (default) cloud predictor type
-       rad_type_info(k)%alpha(:)=1_i_kind
+       rad_type_info(k)%alpha(:)=1
        rad_type_info(k)%cld_diff_varbc_constraint(:)=0.05_r_kind   ! CCH: (default) cloud diff constraint
+       rad_type_info(k)%cclr_tr(:)=9999.9_r_kind
+       rad_type_info(k)%ccld_tr(:)=zero
+       rad_type_info(k)%alpha_tr(:)=1
 
     end do ! end total_rad_type
 
@@ -627,6 +637,10 @@ contains
           radmod%cld_pred => rad_type_info(i)%cld_pred                                       ! CCH: cloud predictor type
           radmod%alpha => rad_type_info(i)%alpha
           radmod%cld_diff_varbc_constraint => rad_type_info(i)%cld_diff_varbc_constraint     ! CCH: cloud diff VarBC constraint
+          radmod%cclr_tr => rad_type_info(i)%cclr_tr
+          radmod%ccld_tr => rad_type_info(i)%ccld_tr
+          radmod%alpha_tr => rad_type_info(i)%alpha_tr
+
           radmod%lprecip = radmod%lcloud_fwd .and. rad_type_info(i)%lprecip 
 
           return
@@ -715,6 +729,9 @@ contains
        if(associated(rad_type_info(k)%cld_pred)) deallocate(rad_type_info(k)%cld_pred)
        if(associated(rad_type_info(k)%alpha)) deallocate(rad_type_info(k)%alpha)
        if(associated(rad_type_info(k)%cld_diff_varbc_constraint)) deallocate(rad_type_info(k)%cld_diff_varbc_constraint)
+       if(associated(rad_type_info(k)%cclr_tr)) deallocate(rad_type_info(k)%cclr_tr)
+       if(associated(rad_type_info(k)%ccld_tr)) deallocate(rad_type_info(k)%ccld_tr)
+       if(associated(rad_type_info(k)%alpha_tr)) deallocate(rad_type_info(k)%alpha_tr)
 
     end do
     if(allocated(rad_type_info)) deallocate(rad_type_info)
@@ -747,6 +764,7 @@ contains
 
     use kinds, only: i_kind,r_kind
     use mpeu_util, only: gettablesize, gettable
+    use radinfo, only: allsky_obserr_tr,allsky_verbose
     implicit none
 
     character(len=*),parameter:: fixfilename='cloudy_radiance_info.txt'
@@ -760,10 +778,10 @@ contains
     logical :: pcexist
     logical :: obs_found
 
-    integer(i_kind) i,ii,istr,ntot,nrows
+    integer(i_kind) i,ii,istr,ntot,nrows,nrows_tr,k
     character(len=256),allocatable,dimension(:):: utable
 
-    if (.not. icloud_fwd .or. total_rad_type<=0) return
+    if (.not. icloud_fwd .or. total_rad_type <= 0 .or. .not. allocated(rad_type_info)) return
 
     inquire(file=fixfilename,exist=pcexist)
     if (.not. pcexist) then 
@@ -777,6 +795,7 @@ contains
     call gettablesize(toptablename,lunin,ntot,nrows)
     if (mype==0) write(6,*) 'radiance_parameter_cloudy_init: ',toptablename, nrows
     if(nrows==0) then
+       close(lunin)
        return
     endif
 
@@ -816,12 +835,40 @@ contains
                 call sensor_parameter_table(trim(tablename),lunin,rad_type_info(i)%nchannel,rad_type_info(i)%cclr,rad_type_info(i)%ccld, &
                                             cldval1=rad_type_info(i)%cldval1)
              else
-                ! CCH: modified cloud table (including new columns specifying cloud predictor, and constraint criteria for each channel)
-                !call sensor_parameter_table(trim(tablename),lunin,rad_type_info(i)%nchannel,rad_type_info(i)%cclr,rad_type_info(i)%ccld)
                 call sensor_parameter_table(trim(tablename),lunin,rad_type_info(i)%nchannel,rad_type_info(i)%cclr,rad_type_info(i)%ccld, &
                                             cld_pred=rad_type_info(i)%cld_pred, alpha=rad_type_info(i)%alpha, &
                                             cld_diff_varbc_constraint=rad_type_info(i)%cld_diff_varbc_constraint)
-             endif
+                rad_type_info(i)%cclr_tr=rad_type_info(i)%cclr
+                rad_type_info(i)%ccld_tr=rad_type_info(i)%ccld
+                rad_type_info(i)%alpha_tr=rad_type_info(i)%alpha
+                if (allsky_obserr_tr) then
+                   tablename='obs_'//trim(obsname)//'_tr'
+                   call gettablesize(trim(tablename), lunin, ntot, nrows_tr)
+                   if (nrows_tr > 0) then
+                      call sensor_parameter_table(trim(tablename),lunin,rad_type_info(i)%nchannel,rad_type_info(i)%cclr_tr, &
+                                                  rad_type_info(i)%ccld_tr, alpha=rad_type_info(i)%alpha_tr)
+                   else if (mype == 0) then
+                      ! Table missing: notify and safely keep fallback
+                      write(6,*) 'radiance_parameter_cloudy_init: ', trim(tablename), &
+                                 ' not found. Falling back to cclr/ccld/alpha.'
+                   endif
+                endif
+                if (mype == 0) then
+                   write(6,*) 'radiance_parameter_cloudy_init: table ', trim(tablename)
+                   write(6,*) 'radiance_parameter_cloudy_init: ich  cclr  ccld  cld_pred alpha cld_diff_varbc_constraint  '
+                   do k=1,rad_type_info(i)%nchannel
+                      write(6,'(i4,2f8.3,1x,a10,1x,i3,1x,f8.3)') k, rad_type_info(i)%cclr(k), rad_type_info(i)%ccld(k), &
+                            rad_type_info(i)%cld_pred(k), rad_type_info(i)%alpha(k), rad_type_info(i)%cld_diff_varbc_constraint(k)
+                   end do
+                   if (allsky_obserr_tr) then
+                      write(6,*) 'radiance_parameter_cloudy_init: ich  cclr_tr  ccld_tr  alpha_tr  '
+                      do k=1,rad_type_info(i)%nchannel
+                         write(6,'(i4,2f8.3,1x,i3)') k, rad_type_info(i)%cclr_tr(k), rad_type_info(i)%ccld_tr(k), &
+                                                     rad_type_info(i)%alpha_tr(k)
+                      end do
+                   endif
+                endif
+             endif 
              exit
           end if
        end do
@@ -832,7 +879,9 @@ contains
   end subroutine radiance_parameter_cloudy_init
 
 ! CCH: add reading cloud predictor:
-  subroutine sensor_parameter_table(filename,lunin,nchal,cclr,ccld,cldval1,cld_pred,alpha,cld_diff_varbc_constraint)
+! MTONG: add alpha 
+  subroutine sensor_parameter_table(filename,lunin,nchal,cclr,ccld,cldval1,cld_pred,alpha, &
+                                    cld_diff_varbc_constraint)
 
 !$$$  subprogram documentation block
 !                .      .    .
@@ -845,7 +894,8 @@ contains
 ! program history log:
 !   2015-09-10  zhu
 !   2018-08-10  mkim : added a column of data 'cldval1' in the all-sky sensor parameter table
-!   2019-07-108 todling : turn cldval1 into optional to avoid forcing another column in info file when not needed
+!   2019-07-08  todling : turn cldval1 into optional to avoid forcing another column in info file when not needed
+!   2026-03-31  updated : fixed ierr declaration, out-of-bounds guards, and safe verbose prints
 !
 !   input argument list:
 !
@@ -869,42 +919,29 @@ contains
     real(r_kind)    , dimension(nchal), optional, intent(inout) :: cldval1
     character(len=20), dimension(nchal), optional, intent(inout) :: cld_pred
     integer(i_kind) , dimension(nchal), optional, intent(inout) :: alpha
-    real(r_kind)     , dimension(nchal), optional, intent(inout) :: cld_diff_varbc_constraint
+    real(r_kind)    , dimension(nchal), optional, intent(inout) :: cld_diff_varbc_constraint
 
-    integer(i_kind) ii,ntot,nrows,ich0,alpha0
+    integer(i_kind) ii,ntot,nrows,ich0,alpha0,ierr
     real(r_kind) cclr0,ccld0,cldval1_0,cld_diff_varbc_constraint0
     character(len=20) :: cld_pred0
     character(len=256),allocatable,dimension(:):: utable
     logical print_verbose
 
     print_verbose=.false.
-    if(verbose .and. mype == 0)print_verbose=.true.
+    if(verbose .and. mype == 0) print_verbose=.true.
+
 !   Initialize the arrays
     cclr(:)=zero
     ccld(:)=zero
-    if ( present(cldval1) ) then
-       cldval1(:)=zero
-    endif
-
-    if ( present(cld_pred) ) then ! CCH: (default) cloud predictor
-       cld_pred(:) = 'clw'
-    endif
-
-    if ( present(alpha) ) then ! MJT: (default) linear fit
-       alpha(:) = 1_i_kind
-    endif
-
-    if ( present(cld_diff_varbc_constraint) ) then ! CCH: (default) VarBC cloud diff constraint
-       cld_diff_varbc_constraint(:) = 0.05_r_kind
-    endif
-
+    if ( present(cldval1) ) cldval1(:)=zero
+    if ( present(cld_pred) ) cld_pred(:) = 'clw'
+    if ( present(alpha) ) alpha(:) = 1
+    if ( present(cld_diff_varbc_constraint) ) cld_diff_varbc_constraint(:) = 0.05_r_kind
 
 !   Scan file for desired table first and get size of table
     call gettablesize(filename,lunin,ntot,nrows)
     if (print_verbose) write(6,*) 'sensor_parameter_table: ',filename, nrows
-    if(nrows==0) then
-       return
-    endif
+    if(nrows==0) return
 
 !   Get contents of table
     allocate(utable(nrows))
@@ -914,36 +951,55 @@ contains
     do ii=1,nrows
        if (present(cldval1)) then
          read(utable(ii),*) ich0,cclr0,ccld0,cldval1_0
-         cldval1(ich0)=cldval1_0
-       elseif (present(cld_pred)) then ! CCH: read cloud predictor type from table
-         read(utable(ii),*) ich0,cclr0,ccld0,cld_pred0,alpha0,cld_diff_varbc_constraint0
-         cld_pred(ich0)=cld_pred0
-         alpha(ich0)=alpha0
-         cld_diff_varbc_constraint(ich0)=cld_diff_varbc_constraint0
+       elseif (present(cld_pred)) then
+         read(utable(ii),*,iostat=ierr) ich0,cclr0,ccld0,cld_pred0,alpha0,cld_diff_varbc_constraint0
+         if (ierr /= 0) then
+            read(utable(ii),*,iostat=ierr) ich0,cclr0,ccld0,cld_pred0,cld_diff_varbc_constraint0
+            alpha0 = 1
+         endif 
+       elseif (present(alpha)) then
+         read(utable(ii),*) ich0,cclr0,ccld0,alpha0
        else
          read(utable(ii),*) ich0,cclr0,ccld0
        endif
+
+       ! Bounds Guard
+       if (ich0 < 1 .or. ich0 > nchal) cycle
+
        cclr(ich0)=cclr0
        ccld(ich0)=ccld0
+       if (present(cldval1)) cldval1(ich0)=cldval1_0
+       if (present(cld_pred)) then
+          cld_pred(ich0)=cld_pred0
+          if (present(alpha)) alpha(ich0)=alpha0
+          if (present(cld_diff_varbc_constraint)) cld_diff_varbc_constraint(ich0)=cld_diff_varbc_constraint0
+       elseif (present(alpha)) then
+          alpha(ich0)=alpha0
+       endif
     enddo
     deallocate(utable)
 
-    ! CCH: print values:
-    if (print_verbose) then
+    if (print_verbose .and. mype == 0) then
        if (present(cldval1)) then
           write(6,*) 'sensor_parameter_table: ich  cclr  ccld  cldval1'
           do ii=1,nchal
-             write(6,*) ii,cclr(ii),ccld(ii),cldval1(ii)
+             write(6,*) ii, cclr(ii), ccld(ii), cldval1(ii)
           end do
-       elseif (present(cld_pred)) then ! CCH: sanity check for cloud predictor
-          write(6,*) 'CCH:: /radiance_mod.f90/ sensor_parameter_table: ich  cclr  ccld  cld_pred alpha cld_diff_constraint'
+       elseif (present(cld_pred)) then
+          write(6,*) 'CCH:: /radiance_mod.f90/ sensor_parameter_table: ich cclr ccld cld_pred alpha cld_diff_constraint'
           do ii=1,nchal
-             write(6,*) ii,cclr(ii),ccld(ii),cld_pred(ii),alpha(ii),cld_diff_varbc_constraint(ii)
+             write(6,'(i4,2f8.3,1x,a10,1x,i3,1x,f8.3)') ii, cclr(ii), ccld(ii), &
+                   cld_pred(ii), alpha(ii), cld_diff_varbc_constraint(ii)
+          end do
+       elseif (present(alpha)) then
+          write(6,*) 'sensor_parameter_table: ich  cclr  ccld, alpha'
+          do ii=1,nchal
+             write(6,*) ii, cclr(ii), ccld(ii), alpha(ii)
           end do
        else
           write(6,*) 'sensor_parameter_table: ich  cclr  ccld'
           do ii=1,nchal
-             write(6,*) ii,cclr(ii),ccld(ii)
+             write(6,*) ii, cclr(ii), ccld(ii)
           end do
        endif
     end if

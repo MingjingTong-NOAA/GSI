@@ -246,7 +246,8 @@ contains
       npred,jpch_rad,varch,varch_cld,iuse_rad,icld_det,nusis,fbias,retrieval,b_rad,pg_rad,&
       air_rad,ang_rad,adp_anglebc,angord,ssmis_precond,emiss_bc,upd_pred, &
       passive_bc,ostats,rstats,newpc4pred,radjacnames,radjacindxs,nsigradjac,nvarjac, &
-      varch_sea,varch_land,varch_ice,varch_snow,varch_mixed,allsky_verbose,allsky_gfdl
+      varch_sea,varch_land,varch_ice,varch_snow,varch_mixed,allsky_verbose,allsky_gfdl, &
+      allsky_obserr_tr, varch_tr, varch_cld_tr
 ! CCH::
   use radinfo, only: io_use_bc_clw_for_cloud_mismatch, &
                      io_cld_pred_in_varbc, cld_varbc_chs, cld_pred_fn_varbc, &
@@ -386,6 +387,7 @@ contains
   logical :: mws
   logical ssmis_las,ssmis_uas,ssmis_env,ssmis_img
   logical sea,mixed,land,ice,snow,toss,l_may_be_passive,eff_area
+  logical tropics
   logical microwave, microwave_low
   logical no85GHz
   logical in_curbin, in_anybin, save_jacobian
@@ -406,6 +408,7 @@ contains
   real(r_kind),dimension(nchanl):: varinv,varinv_use,errf,errf0
   real(r_kind),dimension(nchanl):: tb_obs,tbc,tbcnob,tlapchn,tb_obs_sdv
   real(r_kind),dimension(nchanl):: tnoise,tnoise_cld
+  real(r_kind),dimension(nchanl):: tnoise_tr,tnoise_cld_tr
   real(r_kind),dimension(nchanl):: emissivity,ts,emissivity_k
   real(r_kind),dimension(nchanl):: tsim,wavenumber,tsim_bc
 !  real(r_kind),dimension(nchanl):: tsim_clr,tsim_clr_bc,cldeff_obs,cldeff_sim 
@@ -431,7 +434,7 @@ contains
   real(r_kind),dimension(nchanl):: cld_rbc_idx_varbc
 
   ! cloud predictors in VarBC
-  integer(i_kind) :: cld_varbc_chs_amsua(6), cld_varbc_chs_atms(13), cld_varbc_chs_mws(15)
+  integer(i_kind) :: cld_varbc_chs_amsua(10), cld_varbc_chs_atms(17), cld_varbc_chs_mws(15)
   real(r_kind),dimension(nchanl) :: cld_pred_varbc_model, cld_pred_varbc_obs, cld_pred_varbc_use, cld_bias_correction
 
   ! different definitions of cloud predictors
@@ -602,9 +605,15 @@ contains
 ! Initialize channel related information
   tnoise = r1e10
   tnoise_cld = r1e10
+  tnoise_tr = r1e10
+  tnoise_cld_tr = r1e10
   l_may_be_passive = .false.
   toss = .true.
   jc=0
+
+  cld_varbc_chs_amsua = -99
+  cld_varbc_chs_atms  = -99
+  cld_varbc_chs_mws   = -99
 
   do j=1,jpch_rad
      channel_passive(j)=iuse_rad(j)==-1 .or. iuse_rad(j)==0
@@ -638,6 +647,18 @@ contains
         if (iuse_rad(j)< -1 .or. (iuse_rad(j) == -1 .and.  &
            .not.rad_diagsave)) tnoise_cld(jc)=r1e10
         if (passive_bc .and. (iuse_rad(j)==-1)) tnoise_cld(jc)=varch_cld(j)
+
+        if (allsky_obserr_tr) then
+           tnoise_tr(jc)=varch_tr(j)
+           if (iuse_rad(j)< -1 .or. (channel_passive(j) .and.  &
+              .not.rad_diagsave)) tnoise_tr(jc)=r1e10
+           if (passive_bc .and. channel_passive(j)) tnoise_tr(jc)=varch_tr(j)
+   
+           tnoise_cld_tr(jc)=varch_cld_tr(j)
+           if (iuse_rad(j)< -1 .or. (iuse_rad(j) == -1 .and.  &
+              .not.rad_diagsave)) tnoise_cld_tr(jc)=r1e10
+           if (passive_bc .and. (iuse_rad(j)==-1)) tnoise_cld_tr(jc)=varch_cld_tr(j)
+        end if   
      end if
   end do
 
@@ -890,6 +911,7 @@ contains
 
         if(seviri .and. abs(data_s(iszen_ang,n)) > 180.0_r_kind) data_s(iszen_ang,n)=r100
  
+        tropics = abs(cenlat) <= 23.5
  
 !  Set land/sea, snow, ice percentages and flags (no time interpolation)
 
@@ -947,22 +969,31 @@ contains
            j=ich(jc)
 
            tnoise(jc)=varch(j)
+           if (allsky_obserr_tr) tnoise_tr(jc)=varch_tr(j)
 
            if(mixed .and. (varch_mixed(j)>zero)) then
               tnoise(jc)=varch_mixed(j)
+              tnoise_tr(jc)=varch_mixed(j)
            else if(snow  .and. (varch_snow(j)>zero))  then
               tnoise(jc)=varch_snow(j)
+              tnoise_tr(jc)=varch_snow(j)
            else if(ice   .and. (varch_ice(j)>zero))   then
               tnoise(jc)=varch_ice(j)
+              tnoise_tr(jc)=varch_ice(j)
            else if(land  .and. (varch_land(j)>zero))  then
               tnoise(jc)=varch_land(j)
+              tnoise_tr(jc)=varch_land(j)
            else if(sea   .and. (varch_sea(j)>zero))   then
               tnoise(jc)=varch_sea(j)
+              tnoise_tr(jc)=varch_sea(j)
            end if
 
            if (.not. (passive_bc .and. channel_passive(j))) then
               if (iuse_rad(j)< -1 .or. (channel_passive(j) .and.  &
-                  .not.rad_diagsave)) tnoise(jc)=r1e10
+                  .not.rad_diagsave)) then
+                 tnoise(jc)=r1e10
+                 tnoise_tr(jc)=r1e10
+              end if
            end if
      
 !       Load channel data into work array.
@@ -1152,13 +1183,13 @@ contains
 
            if (ierrret /= 0) then
              if (amsua) then 
-                varinv(1:6)=zero
-                id_qc(1:6) = ifail_cloud_qc
+                varinv(1:9)=zero
+                id_qc(1:9) = ifail_cloud_qc
                 varinv(15)=zero
                 id_qc(15) = ifail_cloud_qc
              else if (atms) then 
-                varinv(1:7)=zero
-                id_qc(1:7) = ifail_cloud_qc
+                varinv(1:10)=zero
+                id_qc(1:10) = ifail_cloud_qc
                 varinv(16:22)=zero
                 id_qc(16:22) = ifail_cloud_qc
              else if (mws) then 
@@ -1177,15 +1208,15 @@ contains
                  cao_flag = (stability < 12.0_r_kind) .and. (hwp_ratio  < half) .and.  (tcwv < 8.0_r_kind) 
                  if (cao_flag) then ! remove all tropospheric channels
                     if (amsua) then
-                       varinv(1:6)=zero
-                       id_qc(1:6) = ifail_cao_qc
+                       varinv(1:5)=zero
+                       id_qc(1:5) = ifail_cao_qc
                        varinv(15)=zero
                        id_qc(15) = ifail_cao_qc
                     else if (atms) then
-                       varinv(1:7)=zero
-                       id_qc(1:7) = ifail_cao_qc
-                       varinv(16:22)=zero
-                       id_qc(16) = ifail_cao_qc
+                       varinv(1:6)=zero
+                       id_qc(1:6) = ifail_cao_qc
+                       varinv(16:19)=zero
+                       id_qc(16:19) = ifail_cao_qc
                     else if (mws) then
                        varinv(1:8)=zero
                        id_qc(1:8) = ifail_cao_qc
@@ -1465,12 +1496,12 @@ contains
               if ( io_cld_pred_in_varbc ) then
                  ! cloud predictors can be added to all of the all-sky channels, or subset of channels, defined below:
                  if ( trim(cld_varbc_chs) == 'low_peaking' ) then
-                    cld_varbc_chs_amsua = (/1,2,3,4,15, -99/)
-                    cld_varbc_chs_atms  = (/1,2,3,4,5,16, -99, -99, -99, -99, -99, -99, -99/)
+                    cld_varbc_chs_amsua = (/1,2,3,4,15, -99, -99, -99, -99, -99/)
+                    cld_varbc_chs_atms  = (/1,2,3,4,5,16,17, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99/)
                     cld_varbc_chs_mws = (/1,2,3,4,17, -99, -99, -99, -99, -99, -99, -99, -99, -99, -99/)
                  elseif ( trim(cld_varbc_chs) == 'all_sky' ) then
-                    cld_varbc_chs_amsua = (/1,2,3,4,5,15/)
-                    cld_varbc_chs_atms  = (/1,2,3,4,5,6,16,17,18,19,20,21,22/)
+                    cld_varbc_chs_amsua = (/1,2,3,4,5,6,7,8,9,15/)
+                    cld_varbc_chs_atms  = (/1,2,3,4,5,6,7,8,9,10,16,17,18,19,20,21,22/)
                     cld_varbc_chs_mws = (/1,2,3,4,5,6,8,17,18,19,20,21,22,23,24/)
                  endif
 
@@ -1587,13 +1618,13 @@ contains
 
            if (ierrret /= 0) then
              if (amsua) then 
-                varinv(1:6)=zero
-                id_qc(1:6) = ifail_cloud_qc
+                varinv(1:9)=zero
+                id_qc(1:9) = ifail_cloud_qc
                 varinv(15)=zero
                 id_qc(15) = ifail_cloud_qc
              else if (atms) then 
-                varinv(1:7)=zero
-                id_qc(1:7) = ifail_cloud_qc
+                varinv(1:10)=zero
+                id_qc(1:10) = ifail_cloud_qc
                 varinv(16:22)=zero
                 id_qc(16:22) = ifail_cloud_qc
              else if (mws) then 
@@ -1650,7 +1681,12 @@ contains
               !call radiance_ex_obserr(radmod,nchanl,clw_obs,clw_guess_retrieval,tnoise,tnoise_cld,error0)
               do i=1,nchanl
                  if (radmod%lcloud4crtm(i)<0) cycle
-                 call radiance_ex_obserr(cld_pred_varbc_use(i),radmod%cclr(i),radmod%ccld(i),tnoise(i),tnoise_cld(i),radmod%alpha(i),error0(i))
+                 if (allsky_obserr_tr .and. tropics) then
+                    call radiance_ex_obserr(cld_pred_varbc_use(i),radmod%cclr_tr(i),radmod%ccld_tr(i),tnoise_tr(i),tnoise_cld_tr(i), &
+                                            radmod%alpha_tr(i),error0(i))
+                 else
+                    call radiance_ex_obserr(cld_pred_varbc_use(i),radmod%cclr(i),radmod%ccld(i),tnoise(i),tnoise_cld(i),radmod%alpha(i),error0(i))
+                 end if
                  error_sym_cld(i) = error0(i) ! a copy of symmetric cloud error
               enddo
 
@@ -1677,9 +1713,9 @@ contains
            .not. io_non_Gaussian_error .and. allsky_gfdl) then
            do i=1,nchanl
               if (abs(tbc(i)) > error_sym_cld(i)*2.5_r_kind) then
-                 if (amsua .and. (i <= 6 .or. i == 15)) then
+                 if (amsua .and. (i <= 9 .or. i == 15)) then
                      id_qc(i) = ifail_outside_symnorm
-                 else if (atms .and. (i <= 7 .or. i >= 16)) then
+                 else if (atms .and. (i <= 10 .or. i >= 16)) then
                      id_qc(i) = ifail_outside_symnorm
                  else if(mws .and. (i <= 7 .or. i>=17) ) then
                      id_qc(i) = ifail_outside_symnorm
@@ -2010,13 +2046,13 @@ contains
            if (varinv(i) > tiny_r_kind ) then
               m=ich(i)
               if(radmod%lcloud_fwd .and. eff_area) then
-                 if(radmod%rtype == 'amsua' .and. (i <=5 .or. i==15) ) then 
+                 if(radmod%rtype == 'amsua' .and. (i <= 9 .or. i==15) ) then 
                     if (radmod%lprecip) then
                        errf(i) = 2.5_r_kind*errf(i)
                     else
                        errf(i) = three*errf(i)
                     endif
-                 else if(radmod%rtype == 'atms' .and. (i <= 6 .or. i>=16) ) then
+                 else if(radmod%rtype == 'atms' .and. (i <= 10 .or. i>=16) ) then
                  ! CCH: not sure if the 10K threshold is needed?
                     if (io_scatter_assim) then ! if assimilate scatter-affected data, remove 10K cap limit
                        if (radmod%lprecip) then
@@ -2104,7 +2140,7 @@ contains
                  if(amsub .or. hsb .or. mhs)then
                     kval=nlev
                  else if((amsua .or. atms .or. mws) .and. i <= 3) then
-                    kval = zero
+                    kval = 0
                  end if
               end if
            end do

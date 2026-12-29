@@ -76,6 +76,7 @@
   use radinfo, only: tzr_qc,tzr_bufrsave
   use radinfo, only: crtm_coeffs_path,optconv,hydrotable_format,hydrotype
   use radinfo, only: crtm_overlap,rewopt,reiopt,allsky_gfdl,allsky_verbose
+  use radinfo, only: allsky_obserr_tr
 ! CCH::
   use radinfo, only: varbc_data_control, cld_cld_varbc_constraint, io_use_bc_clw_for_cloud_mismatch,&
                      io_cld_pred_in_varbc, cld_varbc_chs, cld_pred_fn_varbc,&
@@ -817,7 +818,7 @@
        perturb_obs,perturb_fact,oberror_tune,preserve_restart_date, &
        crtm_coeffs_path,berror_stats,tcp_posmatch,tcp_box, &
        hydrotable_format,hydrotype, &
-       crtm_overlap,rewopt,reiopt,allsky_gfdl,allsky_verbose, &
+       crtm_overlap,rewopt,reiopt,allsky_gfdl,allsky_verbose,allsky_obserr_tr, &
        newpc4pred,adp_anglebc,angord,passive_bc,use_edges,emiss_bc,upd_pred,reset_bad_radbc,&
        ssmis_method, ssmis_precond, gmi_method, amsr2_method, bias_zero_start, &
        ec_amv_qc, lobsdiagsave, lobsdiag_forenkf, &
